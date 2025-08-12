@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Breathing Brush — Solid/Gradient, Eraser, GIF</title>
+<style>
+:root { --side: 340px; }
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#111;font-family:system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji", "Segoe UI Emoji";overflow:hidden;color:#fff}
+#sidebar{
+  position:fixed; left:0; top:0; bottom:0; width:var(--side);
+  background:#2b2b2b; border-right:1px solid #000; padding:12px; overflow:auto;
+}
+h1{margin:0 0 10px 0; font-size:14px; letter-spacing:.3px; background:#4040a8; color:#fff; padding:8px 10px; border-radius:4px}
+.section{background:#1f1f1f; border:1px solid #000; padding:10px; margin-bottom:12px; border-radius:4px}
+.grid{display:grid; grid-template-columns:140px 1fr 58px; gap:8px 10px; align-items:center}
+label{font-size:12px;color:#ddd} .value{font-size:12px;color:#aaa} input[type=range], select, input[type=color], input[type=number]{width:100%}
+.btn{padding:8px 10px;background:#333;border:1px solid #555;cursor:pointer;border-radius:4px;font-size:12px;color:#fff}
+.btn:active{transform:translateY(1px)}
+.controls{display:flex;gap:8px;flex-wrap:wrap}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+hr{border:none;border-top:1px solid #333;margin:10px 0}
+#bg{position:fixed; top:0; right:0; bottom:0; left:var(--side); background:#ffffff; z-index:0}
+#view{position:fixed; top:0; right:0; bottom:0; left:var(--side); background:transparent; z-index:1; image-rendering:pixelated; cursor:crosshair; touch-action:none}
+.note{font-size:11px;color:#bbb}
+.small{font-size:11px;color:#bbb}
+</style>
+</head>
+<body>
+  <div id="sidebar">
+    <h1>Tool</h1>
+    <div class="section">
+      <div class="row">
+        <label style="min-width:100px">Mode</label>
+        <select id="mode" style="flex:1">
+          <option value="brush" selected>Brush</option>
+          <option value="eraser">Eraser</option>
+        </select>
+      </div>
+      <div class="grid" style="margin-top:8px">
+        <label>Size</label><input id="size" type="range" min="2" max="120" value="26"><div class="value" id="sizeVal">26</div>
+        <label>Hardness</label><input id="hard" type="range" min="0" max="1" step="0.01" value="0.55"><div class="value" id="hardVal">0.55</div>
+        <label>Dither</label><input id="dither" type="range" min="0" max="1" step="0.01" value="0.45"><div class="value" id="ditherVal">0.45</div>
+        <label>Opacity</label><input id="opacity" type="range" min="0.05" max="1" step="0.05" value="1"><div class="value" id="opacityVal">1.00</div>
+        <label>Spacing</label><input id="spacing" type="range" min="1" max="60" step="1" value="10"><div class="value" id="spacingVal">10</div>
+        <label>Breath Amp</label><input id="amp" type="range" min="0" max="10" step="0.1" value="2.5"><div class="value" id="ampVal">2.5</div>
+        <label>Breath Freq</label><input id="freq" type="range" min="0.05" max="3" step="0.05" value="0.8"><div class="value" id="freqVal">0.80</div>
+      </div>
+      <div class="grid" style="margin-top:8px">
+        <label>Color mode</label>
+        <select id="colorMode">
+          <option value="solid" selected>Solid</option>
+          <option value="gradient">Gradient (auto)</option>
+        </select>
+        <div></div>
+        <label>Color A</label><input id="colorA" type="color" value="#000000"><div></div>
+        <label>Color B</label><input id="colorB" type="color" value="#ff0000"><div></div>
+      </div>
+      <div class="controls" style="margin-top:10px">
+        <button class="btn" id="undo">Undo</button>
+        <button class="btn" id="clear">Clear</button>
+        <button class="btn" id="save">Save PNG</button>
+      </div>
+      <div class="small" style="margin-top:6px">Breathing = gentle motion after drawing. No trails.</div>
+    </div>
+
+    <h1>Background</h1>
+    <div class="section">
+      <div class="row">
+        <label>Color</label><input id="bgColor" type="color" value="#ffffff">
+      </div>
+    </div>
+
+    <h1>Export GIF</h1>
+    <div class="section">
+      <div class="row">
+        <label>Seconds</label><input id="gifSecs" type="number" min="1" max="8" value="3" style="width:70px">
+        <label>FPS</label><input id="gifFps" type="number" min="4" max="20" value="10" style="width:70px">
+        <label>Max width</label><input id="gifW" type="number" min="200" max="1024" value="640" style="width:90px">
+      </div>
+      <div class="controls" style="margin-top:10px">
+        <button class="btn" id="saveGif">Export GIF</button>
+      </div>
+      <div class="note" style="margin-top:6px">Tip: keep it ≤5s and ≤640px for best results.</div>
+    </div>
+  </div>
+
+  <div id="bg"></div>
+  <canvas id="view"></canvas>
+
+<script>
+(() => {
+  const DPR = Math.max(1, Math.min(3, window.devicePixelRatio||1));
+  const side = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--side'));
+  const view = document.getElementById('view');
+  const vctx = view.getContext('2d', { alpha:true });
+  vctx.imageSmoothingEnabled = false;
+  const bgEl = document.getElementById('bg');
+
+  // UI
+  const ui = {
+    mode: $('mode'),
+    size: $('size'), sizeVal: $('sizeVal'),
+    hard: $('hard'), hardVal: $('hardVal'),
+    dither: $('dither'), ditherVal: $('ditherVal'),
+    opacity: $('opacity'), opacityVal: $('opacityVal'),
+    spacing: $('spacing'), spacingVal: $('spacingVal'),
+    amp: $('amp'), ampVal: $('ampVal'),
+    freq: $('freq'), freqVal: $('freqVal'),
+    colorMode: $('colorMode'),
+    colorA: $('colorA'),
+    colorB: $('colorB'),
+    bgColor: $('bgColor'),
+    undo: $('undo'), clear: $('clear'), save: $('save'),
+    saveGif: $('saveGif'), gifSecs: $('gifSecs'), gifFps: $('gifFps'), gifW: $('gifW')
+  };
+  ui.size.oninput=()=>ui.sizeVal.textContent=ui.size.value;
+  ui.hard.oninput=()=>ui.hardVal.textContent=(+ui.hard.value).toFixed(2);
+  ui.dither.oninput=()=>ui.ditherVal.textContent=(+ui.dither.value).toFixed(2);
+  ui.opacity.oninput=()=>ui.opacityVal.textContent=(+ui.opacity.value).toFixed(2);
+  ui.spacing.oninput=()=>ui.spacingVal.textContent=ui.spacing.value;
+  ui.amp.oninput=()=>ui.ampVal.textContent=(+ui.amp.value).toFixed(1);
+  ui.freq.oninput=()=>ui.freqVal.textContent=(+ui.freq.value).toFixed(2);
+  ui.bgColor.oninput=()=>{ bgEl.style.background = ui.bgColor.value; };
+
+  // Layout
+  function resize(){
+    const W = Math.floor((window.innerWidth - side) * DPR);
+    const H = Math.floor(window.innerHeight * DPR);
+    view.width = Math.max(1, W);
+    view.height = Math.max(1, H);
+    view.style.width = (window.innerWidth - side) + 'px';
+    view.style.height = window.innerHeight + 'px';
+  }
+  window.addEventListener('resize', resize);
+  resize();
+  bgEl.style.background = ui.bgColor.value;
+
+  // Bayer 8x8 matrix for dithering
+  const B8=[[0,48,12,60,3,51,15,63],[32,16,44,28,35,19,47,31],[8,56,4,52,11,59,7,55],[40,24,36,20,43,27,39,23],[2,50,14,62,1,49,13,61],[34,18,46,30,33,17,45,29],[10,58,6,54,9,57,5,53],[42,26,38,22,41,25,37,21]];
+  const BD=64;
+
+  // Create a circular alpha mask (dithered) as a small canvas we can scale
+  function makeMaskStamp(){
+    const s=64; const c=document.createElement('canvas'); c.width=c.height=s; const ctx=c.getContext('2d'); ctx.imageSmoothingEnabled=false;
+    const img=ctx.getImageData(0,0,s,s); const data=img.data;
+    const hard=parseFloat(ui.hard.value), dither=parseFloat(ui.dither.value);
+    const r=s/2, cx=r, cy=r;
+    for(let y=0;y<s;y++){
+      for(let x=0;x<s;x++){
+        const dx=x-cx+0.5, dy=y-cy+0.5; const dist=Math.hypot(dx,dy); const norm=dist/r;
+        let cov=Math.max(0, 1 - (hard*norm + (1-hard)*norm*norm)); // soft falloff
+        const thr=B8[y&7][x&7]/BD;
+        const amount=cov - dither*thr;
+        const i=(y*s+x)*4;
+        data[i]=255; data[i+1]=255; data[i+2]=255; data[i+3]=amount>0 ? Math.round(255*parseFloat(ui.opacity.value)) : 0;
+      }
+    }
+    ctx.putImageData(img,0,0);
+    return c;
+  }
+  let maskStamp = makeMaskStamp();
+  ui.hard.addEventListener('input', ()=>maskStamp=makeMaskStamp());
+  ui.dither.addEventListener('input', ()=>maskStamp=makeMaskStamp());
+  ui.opacity.addEventListener('input', ()=>maskStamp=makeMaskStamp());
+
+  // Stroke sampling & objects
+  const dabs = [];           // all drawn dabs in order
+  const undoMarks = [];      // indices before each stroke
+  let drawing=false, prev=null, strokeStartIndex=0;
+
+  function pos(e){
+    const r=view.getBoundingClientRect();
+    return { x:(e.clientX - r.left)*DPR, y:(e.clientY - r.top)*DPR,
+             pressure: e.pressure ?? 1, dx:0, dy:0, angle:0 };
+  }
+  function onDown(e){
+    const p=pos(e);
+    drawing=true; prev=p; strokeStartIndex=dabs.length; undoMarks.push(strokeStartIndex);
+    addDab(p, true);
+  }
+  function onMove(e){
+    const p=pos(e);
+    if(!drawing) { prev=p; return; }
+    addDab(p, false);
+  }
+  function onUp(){ drawing=false; prev=null; }
+
+  view.addEventListener('pointerdown', onDown);
+  window.addEventListener('pointermove', onMove, {passive:true});
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+
+  function addDab(p, first){
+    const sp = parseFloat(ui.spacing.value)*DPR;
+    if(prev){
+      const dx = p.x - prev.x, dy = p.y - prev.y;
+      const dist = Math.hypot(dx,dy);
+      const steps = Math.max(1, Math.floor(dist / sp));
+      for(let i=0;i<steps;i++){
+        const t = (steps<=1)?1:(i/steps);
+        const x = prev.x + dx*t;
+        const y = prev.y + dy*t;
+        const angle = Math.atan2(dy,dx) || 0;
+        const nx = -Math.sin(angle), ny = Math.cos(angle); // normal for breathing
+        const pressure = (eIsMouse(eLast) ? 1 : (p.pressure||0.7));
+        const sizeBase = parseFloat(ui.size.value)*DPR*(0.5 + 0.7*pressure);
+        dabs.push({
+          tool: ui.mode.value, // 'brush'|'eraser'
+          x, y, angle,
+          nx, ny,
+          size: sizeBase,
+          amp: parseFloat(ui.amp.value)*DPR,
+          freq: parseFloat(ui.freq.value),
+          phase: Math.random()*Math.PI*2,
+          colorMode: ui.colorMode.value,
+          ca: ui.colorA.value, cb: ui.colorB.value
+        });
+      }
+    } else {
+      // first dab
+      const angle = 0;
+      const nx = 0, ny = 1;
+      const pressure = (eIsMouse(eLast) ? 1 : (p.pressure||0.7));
+      const sizeBase = parseFloat(ui.size.value)*DPR*(0.5 + 0.7*pressure);
+      dabs.push({
+        tool: ui.mode.value,
+        x: p.x, y: p.y, angle, nx, ny,
+        size: sizeBase, amp: parseFloat(ui.amp.value)*DPR, freq: parseFloat(ui.freq.value),
+        phase: Math.random()*Math.PI*2, colorMode: ui.colorMode.value, ca: ui.colorA.value, cb: ui.colorB.value
+      });
+    }
+    prev = p;
+  }
+
+  // Helper to detect mouse vs pointer (for pressure fallback)
+  let eLast=null; window.addEventListener('pointermove', ev=>eLast=ev, {passive:true});
+  function eIsMouse(ev){ return (ev && ev.pointerType==='mouse'); }
+
+  // Composition: we fully re-render to view each frame
+  const comp = document.createElement('canvas'); const cctx = comp.getContext('2d', { alpha:true }); cctx.imageSmoothingEnabled=false;
+  function ensureCompSize(){
+    if(comp.width!==view.width || comp.height!==view.height){ comp.width=view.width; comp.height=view.height; }
+  }
+
+  function drawDab(ctx, dab, t){
+    // breathing offset perpendicular to motion
+    const off = dab.amp * Math.sin(2*Math.PI*dab.freq*t + dab.phase);
+    const x = dab.x + dab.nx*off;
+    const y = dab.y + dab.ny*off;
+    const sz = dab.size;
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.rotate(dab.angle);
+
+    if(dab.tool==='eraser'){
+      // draw white rect then mask out
+      ctx.globalCompositeOperation='destination-out';
+      ctx.drawImage(maskStamp, -sz/2, -sz/2, sz, sz);
+      ctx.globalCompositeOperation='source-over';
+    } else {
+      // Paint: draw fill (solid or gradient) in local space, then mask with destination-in
+      // 1) draw fill
+      if(dab.colorMode==='solid'){
+        ctx.fillStyle = dab.ca;
+      } else {
+        const g = ctx.createLinearGradient(-sz/2, 0, sz/2, 0); // along local X axis
+        g.addColorStop(0, dab.ca);
+        g.addColorStop(1, dab.cb);
+        ctx.fillStyle = g;
+      }
+      ctx.fillRect(-sz/2, -sz/2, sz, sz);
+      // 2) mask with stamp alpha
+      ctx.globalCompositeOperation='destination-in';
+      ctx.drawImage(maskStamp, -sz/2, -sz/2, sz, sz);
+      ctx.globalCompositeOperation='source-over';
+    }
+    ctx.restore();
+  }
+
+  function render(){
+    ensureCompSize();
+    // paint background to comp
+    cctx.fillStyle = ui.bgColor.value;
+    cctx.fillRect(0,0,comp.width,comp.height);
+    // draw all dabs in order
+    const t = performance.now()/1000;
+    for(const dab of dabs){ drawDab(cctx, dab, t); }
+    // blit
+    vctx.clearRect(0,0,view.width,view.height);
+    vctx.drawImage(comp,0,0);
+    requestAnimationFrame(render);
+  }
+  requestAnimationFrame(render);
+
+  // Undo / Clear / Save
+  ui.undo.onclick=()=>{
+    const mark = undoMarks.pop();
+    if(mark==null) return;
+    dabs.length = Math.max(0, mark);
+  };
+  ui.clear.onclick=()=>{
+    undoMarks.push(dabs.length);
+    dabs.length = 0;
+  };
+  ui.save.onclick=()=>{
+    // Ensure latest frame is drawn
+    const out = document.createElement('canvas'); out.width=view.width; out.height=view.height;
+    const o=out.getContext('2d'); o.imageSmoothingEnabled=false;
+    o.drawImage(comp,0,0);
+    const a=document.createElement('a'); a.href=out.toDataURL('image/png'); a.download='breathing_brush.png'; a.click();
+  };
+
+  // -------- GIF Export (beta): global palette, short clips --------
+  function quantizeKMeans(imgData, K){
+    const data=imgData.data; const N=data.length/4;
+    const step = Math.max(1, Math.floor(N/12000));
+    const pts=[];
+    for(let i=0;i<N;i+=step){
+      const j=i*4; const a=data[j+3]; if(a<8) continue;
+      pts.push([data[j],data[j+1],data[j+2]]);
+    }
+    if(pts.length===0) pts.push([0,0,0]);
+    const centers=[];
+    for(let k=0;k<K;k++){ centers.push(pts[Math.floor(Math.random()*pts.length)].slice()); }
+    for(let it=0; it<6; it++){
+      const sums=new Array(K).fill(0).map(()=>[0,0,0,0]);
+      for(const p of pts){
+        let bi=0, bd=1e9;
+        for(let k=0;k<K;k++){ const c=centers[k]; const d=(p[0]-c[0])**2+(p[1]-c[1])**2+(p[2]-c[2])**2; if(d<bd){bd=d;bi=k;} }
+        const s=sums[bi]; s[0]+=p[0]; s[1]+=p[1]; s[2]+=p[2]; s[3]++;
+      }
+      for(let k=0;k<K;k++){ const s=sums[k]; if(s[3]>0){ centers[k]=[s[0]/s[3]|0, s[1]/s[3]|0, s[2]/s[3]|0]; } }
+    }
+    return centers;
+  }
+  function buildPalette(firstFrame, maxColors){
+    const K=Math.min(maxColors,64);
+    const pal=quantizeKMeans(firstFrame, K);
+    while(pal.length < 2) pal.push([0,0,0]);
+    return pal;
+  }
+  function mapToPalette(imgData, palette){
+    const data=imgData.data; const N=data.length/4;
+    const idxs=new Uint8Array(N);
+    for(let i=0;i<N;i++){
+      const j=i*4; const a=data[j+3];
+      if(a<8){ idxs[i]=0; continue; }
+      let bi=0, bd=1e9;
+      for(let k=0;k<palette.length;k++){
+        const c=palette[k]; const d=(data[j]-c[0])**2+(data[j+1]-c[1])**2+(data[j+2]-c[2])**2;
+        if(d<bd){bd=d; bi=k;}
+      }
+      idxs[i]=bi;
+    }
+    return idxs;
+  }
+  function binWriter(){
+    const chunks=[]; return {
+      u8: (v)=>chunks.push(new Uint8Array([v&255])),
+      u16: (v)=>chunks.push(new Uint8Array([v&255,(v>>8)&255])),
+      bytes: (arr)=>chunks.push(new Uint8Array(arr)),
+      str: (s)=>{ const a=new Uint8Array(s.length); for(let i=0;i<s.length;i++) a[i]=s.charCodeAt(i); chunks.push(a); },
+      merge: ()=>{ let len=0; for(const c of chunks) len+=c.length; const out=new Uint8Array(len); let o=0; for(const c of chunks){ out.set(c,o); o+=c.length; } return out; }
+    };
+  }
+  function lzwEncode(indices, minCodeSize){
+    const CLEAR = 1<<minCodeSize, END = CLEAR+1;
+    let codeSize = minCodeSize+1, nextThreshold=(1<<codeSize), nextCode=END+1;
+    const dict = new Map();
+    const reset=()=>{ dict.clear(); for(let i=0;i<(1<<minCodeSize);i++) dict.set(i.toString(), i); codeSize=minCodeSize+1; nextThreshold=(1<<codeSize); nextCode=END+1; };
+    reset();
+    const out=[]; out.push(CLEAR);
+    let prefix = indices[0].toString();
+    for(let i=1;i<indices.length;i++){
+      const k=indices[i], key=prefix+','+k;
+      if(dict.has(key)){ prefix=key; }
+      else { out.push(dict.get(prefix)); dict.set(key, nextCode++);
+        prefix=k.toString();
+        if(nextCode>=nextThreshold && codeSize<12){ codeSize++; nextThreshold<<=1; }
+        if(nextCode>=4095){ out.push(CLEAR); reset(); }
+      }
+    }
+    out.push(dict.get(prefix)); out.push(END);
+    // Pack
+    codeSize=minCodeSize+1; nextThreshold=(1<<codeSize); nextCode=END+1;
+    let cur=0,bits=0; const bytes=[];
+    const write=(c)=>{ cur|=(c<<bits); bits+=codeSize; while(bits>=8){ bytes.push(cur&255); cur>>=8; bits-=8; } if(c===CLEAR){ codeSize=minCodeSize+1; nextThreshold=(1<<codeSize); nextCode=END+1; } else { nextCode++; if(nextCode===nextThreshold && codeSize<12){ codeSize++; nextThreshold<<=1; } } };
+    for(const c of out) write(c);
+    if(bits>0) bytes.push(cur&255);
+    return new Uint8Array(bytes);
+  }
+  function makeGIF(frames, w, h, delayCs, palette){
+    const bw = binWriter();
+    bw.str('GIF89a');
+    bw.u16(w); bw.u16(h);
+    const gctFlag=1, colorRes=7, sortFlag=0, gctSize = Math.ceil(Math.log2(Math.max(2,palette.length)))-1;
+    bw.u8( (gctFlag<<7)|(colorRes<<4)|(sortFlag<<3)|gctSize );
+    bw.u8(0); bw.u8(0);
+    const pow2 = 1<<Math.ceil(Math.log2(Math.max(2,palette.length)));
+    for(let i=0;i<pow2;i++){ const c=i<palette.length?palette[i]:[0,0,0]; bw.u8(c[0]); bw.u8(c[1]); bw.u8(c[2]); }
+    // Loop forever
+    bw.u8(0x21); bw.u8(0xFF); bw.u8(11); bw.str('NETSCAPE2.0'); bw.u8(3); bw.u8(1); bw.u16(0); bw.u8(0);
+    const minCodeSize=Math.max(2, Math.ceil(Math.log2(pow2)));
+    for(const idxs of frames){
+      bw.u8(0x21); bw.u8(0xF9); bw.u8(4); bw.u8(0); bw.u16(delayCs); bw.u8(0); bw.u8(0);
+      bw.u8(0x2C); bw.u16(0); bw.u16(0); bw.u16(w); bw.u16(h); bw.u8(0);
+      bw.u8(minCodeSize);
+      const lzw=lzwEncode(idxs, minCodeSize);
+      let p=0; while(p<lzw.length){ const n=Math.min(255,lzw.length-p); bw.u8(n); bw.bytes(lzw.slice(p,p+n)); p+=n; } bw.u8(0);
+    }
+    bw.u8(0x3B);
+    return bw.merge();
+  }
+
+  ui.saveGif.onclick = ()=>{
+    const secs = Math.max(1, Math.min(8, parseInt(ui.gifSecs.value,10) || 3));
+    const fps = Math.max(4, Math.min(20, parseInt(ui.gifFps.value,10) || 10));
+    const maxW = Math.max(200, Math.min(1024, parseInt(ui.gifW.value,10) || 640));
+    const framesCount = Math.max(2, Math.floor(secs*fps));
+    const delayCs = Math.max(1, Math.floor(100/fps));
+    const scale = Math.min(1, maxW / (view.width / DPR));
+    const outW = Math.floor((view.width / DPR) * scale) | 0;
+    const outH = Math.floor((view.height / DPR) * scale) | 0;
+    const off=document.createElement('canvas'); off.width=outW; off.height=outH; const oc=off.getContext('2d'); oc.imageSmoothingEnabled=false;
+
+    function composite(ctx){
+      // use comp (already re-rendered on this frame)
+      ctx.drawImage(comp,0,0,outW,outH);
+    }
+
+    const framesRGBA=[]; let captured=0;
+    (function cap(){
+      oc.clearRect(0,0,outW,outH); composite(oc);
+      framesRGBA.push(oc.getImageData(0,0,outW,outH));
+      captured++; if(captured>=framesCount) encode(); else setTimeout(cap, 1000/fps);
+    })();
+
+    function encode(){
+      const pal = buildPalette(framesRGBA[0], 64);
+      const framesIdx = framesRGBA.map(img => mapToPalette(img, pal));
+      const gif = makeGIF(framesIdx, outW, outH, delayCs, pal);
+      const blob = new Blob([gif], {type:'image/gif'}); const url=URL.createObjectURL(blob);
+      const a=document.createElement('a'); a.href=url; a.download='breathing_brush.gif'; a.click();
+      setTimeout(()=>URL.revokeObjectURL(url), 4000);
+    }
+  };
+
+  // helpers
+  function $(id){ return document.getElementById(id); }
+
+})();</script>
+</body>
+</html>
